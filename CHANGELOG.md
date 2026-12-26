@@ -9,4 +9,5 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Add `Sanitizer` and `Policy`: an allow-list HTML sanitizer on the native PHP 8.4 HTML5 parser, with URL scheme rules, size and depth limits, idempotent output and a suite of 70 XSS payloads.
 - Initial project structure from the factory utility template.
