@@ -1,27 +1,29 @@
-# Security notes
+# Security
 
 ## Threat model
 
-`trysac/u535-html-sanitizer` is a pure library without I/O. The main risks are:
+The library sanitizes untrusted HTML fragments that will be inserted into an HTML element context of a page (for example inside a `div`).
 
-- **Supply chain**: a compromised Composer package, plugin or CI action. Mitigation: standard
-  library only, every package pinned by the committed `composer.lock`, Composer plugins disabled
-  (`allow-plugins: false`), `composer audit` (Packagist security advisories) and OSV-Scanner over
-  `composer.lock` in the gates, Dependabot weekly updates, actions pinned by commit SHA, minimal
-  workflow permissions.
-- **Leaked secrets**: tokens committed by mistake. Mitigation: `gitleaks` runs in the local gates
-  and in CI; `.env` and `auth.json` files are never committed.
-- **Insecure code**: code evaluation, command injection, object injection through
-  `unserialize()`, disabled TLS verification. Mitigation: PHPStan at level max with the strict
-  rules, `declare(strict_types=1)` everywhere, and the factory's Semgrep rules
-  (`.semgrep/factory-rules.yml`, `nosemgrep` ignored); fix the code instead of silencing it.
-- **Untrusted input**: callers may pass hostile strings. Mitigation: validate input and throw
-  explicit, documented exceptions; never `unserialize()` untrusted data; never build a shell
-  command line from data.
+Defended against:
 
-## Publishing
+- Script execution through `script` elements, `on*` event handler attributes and `javascript:`, `vbscript:` and `data:` URLs, including obfuscation with case, tabs, new lines, control characters, invisible characters and character references.
+- Dangerous containers: `iframe`, `object`, `embed`, `style`, `template`, `svg`, `math`, `noscript`, `xmp` and similar are removed with their content.
+- Mutation XSS: the output is parsed and sanitized again until it is unchanged; if it does not stabilise within 8 passes, the call fails.
+- Resource exhaustion: input size (`maxLength`, default 1000000 bytes) and element nesting depth (`maxDepth`, default 100) are limited and fail with typed exceptions.
 
-Releases are git tags; publishing on Packagist needs an account linked to this repository, whose
-credentials are never stored in the repository.
+Not defended against:
 
-To report a vulnerability, see [SECURITY.md](../SECURITY.md).
+- A missing content security policy. No sanitizer replaces one; send a strict `Content-Security-Policy` header.
+- CSS. The `style` attribute and `style` element are always removed; nothing cleans CSS.
+- Contexts other than an HTML element body: do not put the output into an attribute value, a script, a style or a URL.
+- Attributes you allow yourself. `id` and `name` can enable DOM clobbering, `target` can enable tabnabbing without `rel`, and `class` can interact with your CSS. The default policy allows none of them.
+- Protocol-relative and relative URLs: `//host/path` is relative and is accepted.
+- Bugs in the HTML parser of the PHP build you run. The library relies on `Dom\HTMLDocument` (PHP 8.4) behaving like the HTML Living Standard.
+
+## Fail closed
+
+If the output does not reach a fixed point within 8 passes, `SanitizationException` is thrown instead of returning unverified markup. Messages contain at most a 40-byte excerpt of a rejected policy value and no input content.
+
+## Reporting
+
+Report vulnerabilities privately as described in the root `SECURITY.md`.

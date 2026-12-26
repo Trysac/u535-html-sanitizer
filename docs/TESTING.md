@@ -7,31 +7,23 @@ php vendor/bin/phpunit   # PHPUnit tests, property tests included
 php scripts/check.php    # every gate, as CI and the factory run it
 ```
 
+## Test files
+
+- `tests/SanitizerTest.php`: data-provider cases for the default policy (removal of dangerous elements, URL schemes, attribute filtering, comments, unclosed tags), fixed-point checks, custom policies, length and depth limits.
+- `tests/PolicyTest.php`: forbidden and malformed element and attribute names, URL scheme checks, immutability of `Policy`, limits and default shape.
+- `tests/ExceptionsTest.php`: messages and stable error codes of the four exception classes.
+- `tests/TextPropertiesTest.php`: 500 generated inputs from a fixed seed (`Random\Randomizer` over `Mt19937`), checking idempotence and that the output has no violations according to `tests/OutputInspector.php`.
+- `tests/ReadmeTest.php`: runs each PHP example of the README in a separate process and compares its output with the documented output.
+- `tests/OutputInspector.php` is a helper, not a test: it re-parses output and reports dangerous elements, `on*` and `style` attributes and dangerous URL schemes.
+- `tests/fixtures/xss-payloads.txt`: hand-written payloads, each line with its source noted.
+
 ## Policy
 
-- Line coverage of `src/` (measured by PHPUnit with pcov or Xdebug) must stay at or above 80 %;
-  the gate fails below it.
-- Tests exercise the public API. They assert every observable effect: returned values, thrown
-  exceptions (`expectException`) and their messages.
-- Property tests state invariants such as idempotence or round trips: a data provider generates
-  inputs with `Random\Randomizer` over a seeded `Mt19937` engine, so every run checks the same cases.
+- Line coverage of `src/` must stay at or above 80 %; the gate fails below it.
+- Tests exercise the public API and assert returned values, thrown exceptions and their messages.
 - Each bug fix starts with a failing test that reproduces it.
-- Tests are deterministic: no network, no wall clock, no dependence on test order (PHPUnit runs
-  them in random order).
-
-## Tiers
-
-- Local tier (every gate run, coverage measured here): unit and property tests, plus conformance
-  on small fixtures kept in the repository.
-- CI tier: conformance that needs an external tool or a download. Mark the test class or method
-  with `#[Group('conformance')]`; the tests gate excludes the group (`--exclude-group
-  conformance`) unless `scripts/check.php` runs with `FABRICA_CI=1`, while PHPStan always
-  analyses it. The CI `conformance` job sets `FABRICA_CI=1` and runs the full suite. Tools are
-  installed by the optional `ci/conformance-setup.sh` (bash, CI only; verify every download
-  against a pinned SHA-256), and tests call `self::markTestSkipped()` with a clear message when
-  their tool is missing.
+- Tests are deterministic: no network, no wall clock, no dependence on test order.
 
 ## Layout
 
-Tests live in `tests/` in the namespace `Trysac\HtmlSanitizer\Tests`, one `*Test.php` class per
-area. Fixtures and golden files go in `tests/fixtures/` (read them with `__DIR__ . '/fixtures/...'`).
+Tests live in `tests/` in the namespace `Trysac\HtmlSanitizer\Tests`. Fixtures go in `tests/fixtures/` (read them with `__DIR__ . '/fixtures/...'`).

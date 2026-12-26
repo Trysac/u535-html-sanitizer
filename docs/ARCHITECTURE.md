@@ -1,31 +1,31 @@
 # Architecture
 
-## Purpose
+## Overview
 
-`trysac/u535-html-sanitizer` is a small, dependency-free PHP library: Allow-list HTML sanitizer for PHP 8.4 built on the native HTML5 parser, with URL scheme rules and a suite of XSS payloads
+The library has two public classes, `Sanitizer` and `Policy`, plus typed exceptions.
 
-## Shape
-
-```text
-caller code --> namespace Trysac\HtmlSanitizer (src/, PSR-4)
-                    |
-                    +-- final classes with static, pure functions; no I/O, no global mutable state
-                    +-- @internal helpers (optional)
+```
+untrusted fragment
+  -> length check (maxLength, bytes)
+  -> parse with Dom\HTMLDocument as the children of <body>
+  -> walk the tree once (depth check), serialize with our own serializer
+  -> repeat until the output no longer changes (fixed point, at most 8 passes)
 ```
 
-- **Public API**: every public class, method, constant and property under `src/` that is not
-  marked `@internal`. Internal helpers may change without a major version.
-- **Errors**: invalid input throws an `\InvalidArgumentException` subclass of the library (such as
-  `BlankInputException`) documented with `@throws`. The library never echoes, exits or changes
-  global state (ini settings, error handlers, the locale).
-- **Side effects**: none. If a feature needs I/O, accept a stream resource, a string or a small
-  interface instead of opening resources, and record the choice in an ADR.
+## Components
 
-## Quality contract
-
-`scripts/check.php` is the single definition of the gates; `fabrica.json` tells the factory and CI
-how to run it. See [TESTING.md](TESTING.md).
+- `Policy` is an immutable allow-list: elements, attributes per element, global attributes, URL schemes and the two size limits. Names are validated (lower case letters, digits and hyphens, at most 64 characters). Elements in the removed-with-content list and the attributes `style`, `srcdoc`, `srcset` and any `on*` attribute can never be allowed.
+- `Sanitizer::sanitize()` parses `<!DOCTYPE html><html><head></head><body>` followed by the input, so the fragment is parsed in body context.
+- Elements outside the XHTML namespace (svg, math) are dropped with their content.
+- Elements that are not allowed are unwrapped; elements in the removed-with-content list vanish with their children.
+- Comments and processing instructions are skipped.
+- `HtmlSanitizerException` is the interface every library exception implements; `errorCode()` returns a stable code.
 
 ## Decisions
 
-Architecture decisions are recorded in [decisions/](decisions/) as numbered ADRs.
+- Own serializer: text escapes `&`, `<`, `>` and the no-break space; attribute values also escape `"`. Void elements are written without an end tag.
+- Fixed point: the output is parsed and sanitized again until it is unchanged, at most 8 passes, then `SanitizationException` fails closed.
+- Leading newline in `pre`, `listing` and `textarea`: the serializer restores one newline when the parser is observed to drop it (probed once per process).
+- URL check: control, format and separator characters are removed, then a leading `scheme:` is looked up. A URL without a scheme is relative and accepted, including `//host`.
+- Limits: input size is checked before parsing, nesting depth while walking.
+- Errors: the library contract is an interface, because `LengthException` and `InvalidArgumentException` cannot share a base class; every exception extends the matching SPL class.

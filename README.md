@@ -1,52 +1,77 @@
 # html-sanitizer
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![CI](https://github.com/Trysac/u535-html-sanitizer/actions/workflows/ci.yml/badge.svg)](https://github.com/Trysac/u535-html-sanitizer/actions/workflows/ci.yml)
+Allow-list HTML sanitizer for PHP 8.4 built on the native HTML5 parser (`Dom\HTMLDocument`), with URL scheme rules and a suite of XSS payloads.
 
-Allow-list HTML sanitizer for PHP 8.4 built on the native HTML5 parser, with URL scheme rules and a suite of XSS payloads
-
-## Problem
-
-Describe in two or three sentences the concrete problem this utility solves, who hits it, and what
-they do today without it. Replace this paragraph when the first real feature lands.
+Cleaning user HTML with regular expressions or a deny list lets new payloads through. This library parses the fragment as a browser does, walks the tree once, keeps only what an immutable `Policy` allows and serializes it again.
 
 ## Install
 
-```sh
-composer require trysac/u535-html-sanitizer
-```
+The package is not published yet; install it from the repository. It needs PHP 8.4 or newer with the `dom` extension.
 
-Until it is published on Packagist, add this repository as a VCS repository in your
-`composer.json` and require a release tag. Requires PHP 8.4 or newer. No dependencies outside the
-PHP standard library.
+```sh
+composer config repositories.html-sanitizer vcs https://github.com/Trysac/u535-html-sanitizer
+composer require trysac/u535-html-sanitizer:dev-main
+```
 
 ## Usage
 
 ```php
 <?php
+require 'vendor/autoload.php';
 
-declare(strict_types=1);
+use Trysac\HtmlSanitizer\Policy;
+use Trysac\HtmlSanitizer\Sanitizer;
 
-use Trysac\HtmlSanitizer\Text;
-
-// normalize() trims surrounding whitespace and lower-cases the text.
-$name = Text::normalize('  Hello World '); // 'hello world'
-
-// Blank input is rejected explicitly instead of returning an empty string.
-Text::normalize('   '); // throws BlankInputException ('input is blank')
+echo Sanitizer::sanitize('<p onclick="x()">Hi <b>there</b></p>'), "\n";
+$policy = Policy::default()->allow('img', ['src', 'alt']);
+echo Sanitizer::sanitize('<img src="/a.png" alt="A" onerror="x()">', $policy), "\n";
 ```
 
-## Documentation
+Output:
 
-- [Architecture](docs/ARCHITECTURE.md) and [decisions](docs/decisions/)
-- [Testing](docs/TESTING.md) and [security](docs/SECURITY.md)
-- [Project record](docs/PROJECT.md) and [stack](docs/STACK.md)
-- [Changelog](CHANGELOG.md) and [contributing guide](CONTRIBUTING.md)
+```text
+<p>Hi <b>there</b></p>
+<img src="/a.png" alt="A">
+```
+
+This block is executed as written by the test suite (`tests/ReadmeTest.php`), in a separate PHP process, and its output is compared with the block above.
+
+## Public API
+
+- `Sanitizer::sanitize(string $html, ?Policy $policy = null, ?int $maxLength = null): string` returns the sanitized fragment. The default policy is `Policy::default()`.
+- `Policy::default()` allows common text, list, table and link elements, the attributes `dir`, `lang` and `title` globally, and the schemes `http`, `https` and `mailto`. Images are not allowed.
+- `Policy::empty()` allows no element.
+- `Policy::allow(string $element, array $attributes = [])`, `disallow(string $element)`, `allowGlobalAttributes(array $attributes)`, `withSchemes(array $schemes)`, `withMaxLength(int $maxLength)` and `withMaxDepth(int $maxDepth)` return a new policy; the receiver is unchanged.
+- `Policy::elements()`, `schemes()`, `maxLength()`, `maxDepth()`, `isElementAllowed()`, `isAttributeAllowed()`, `isUrlAttribute()`, `removesContent()` and `isUrlAllowed()` inspect a policy.
+- Behaviour: `script`, `style`, `iframe`, `object`, `template`, `svg`, `math` and other listed elements are removed with their content; other disallowed elements are unwrapped; comments and processing instructions are removed; the `style` attribute and every `on*` attribute can never be allowed; the output is sanitized again until it stops changing, so `sanitize(sanitize($x)) === sanitize($x)`.
+
+## Errors and limits
+
+- Input above `maxLength` (default 1000000 bytes) throws `InputTooLongException`, which extends `LengthException`, code `input_too_long`.
+- Elements nested deeper than `maxDepth` (default 100) throw `NestingTooDeepException`, which extends `LengthException`, code `nesting_too_deep`.
+- Policy mistakes (forbidden or malformed names, negative limits, forbidden schemes) throw `InvalidPolicyException`, which extends `InvalidArgumentException`, code `invalid_policy`.
+- Output that does not reach a fixed point within 8 passes throws `SanitizationException`, code `sanitization_failed`.
+- Every exception implements `HtmlSanitizerException` with `errorCode()`.
+- URL schemes are matched after removing control, format and separator characters; invalid UTF-8 is refused.
+
+## Why not DOMPurify-style deny lists
+
+A deny list must anticipate every payload. This library instead allows only what a policy names, so unknown markup is dropped or reduced to text.
+
+## What this is not
+
+No sanitizer replaces a content security policy. Send a strict `Content-Security-Policy` header as a second line of defence. CSS cleaning is out of scope (the `style` attribute is always removed), as are full documents and Markdown. See [docs/SECURITY.md](docs/SECURITY.md) for the threat model.
 
 ## How to verify
 
-Run `make ci` from the repository root. It runs the same gate as the factory and CI, and it must pass before a pull request.
+```sh
+composer install
+php vendor/bin/phpunit
+php scripts/check.php
+```
 
-## License
+The XSS payloads live in `tests/fixtures/xss-payloads.txt`, one per line with its source noted. They are written by hand in the style of public collections (OWASP, the HTML5 Security Cheatsheet, DOMPurify mutation classes) and are not copied verbatim. No conformance suite is run: none is claimed.
 
-[MIT](LICENSE) (c) 2026 Miguel Gomez
+## Licence
+
+MIT.

@@ -4,50 +4,94 @@ declare(strict_types=1);
 
 namespace Trysac\HtmlSanitizer\Tests;
 
-use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
-use Random\Engine\Mt19937;
-use Random\Randomizer;
-use Trysac\HtmlSanitizer\Text;
+use Trysac\HtmlSanitizer\Policy;
+use Trysac\HtmlSanitizer\Sanitizer;
 
 /**
- * Property tests: invariants of Text::normalize() over generated inputs (a fixed seed keeps them reproducible).
+ * Property tests over generated inputs with a fixed seed.
  *
  * @internal
  */
 final class TextPropertiesTest extends TestCase
 {
-    private const int SEED = 20_260_101;
-    private const int CASES = 200;
-    private const string ALPHABET = " \t\n\rabcXYZ019-_.~é";
+    private const SEED = 20240607;
 
-    /**
-     * Non-blank strings of 1 to 40 characters drawn from a mixed alphabet.
-     *
-     * @return iterable<string, array{string}>
-     */
-    public static function inputs(): iterable
+    private const CASES = 500;
+
+    public function testSanitizeIsIdempotentAndInertForGeneratedInputs(): void
     {
-        $random = new Randomizer(new Mt19937(self::SEED));
+        $random = new \Random\Randomizer(new \Random\Engine\Mt19937(self::SEED));
         for ($case = 0; $case < self::CASES; ++$case) {
-            $input = $random->getBytesFromString(self::ALPHABET, $random->getInt(1, 40));
-            if ('' !== trim($input)) {
-                yield "case {$case}" => [$input];
+            $input = self::generate($random);
+            $once = Sanitizer::sanitize($input);
+            self::assertSame($once, Sanitizer::sanitize($once), 'not idempotent for case ' . $case);
+            self::assertSame([], OutputInspector::violations($once), 'unsafe output for case ' . $case);
+        }
+    }
+
+    public function testSanitizeIsIdempotentForAnExtendedAndForAnOddPolicy(): void
+    {
+        $extended = Policy::default()->allow('img', ['src', 'alt'])->allow('textarea');
+        $odd = Policy::empty()->allow('td')->allow('tr');
+        $random = new \Random\Randomizer(new \Random\Engine\Mt19937(self::SEED + 1));
+        for ($case = 0; $case < self::CASES; ++$case) {
+            $input = self::generate($random);
+            foreach ([$extended, $odd] as $policy) {
+                $once = Sanitizer::sanitize($input, $policy);
+                self::assertSame($once, Sanitizer::sanitize($once, $policy), 'not idempotent for case ' . $case);
             }
         }
     }
 
-    #[DataProvider('inputs')]
-    public function testNormalizingTwiceChangesNothing(string $input): void
+    public function testEmptyPolicyMatchesAnEscapedTextOracle(): void
     {
-        $once = Text::normalize($input);
-        self::assertSame($once, Text::normalize($once));
+        $texts = [
+            ['hello', 'hello'],
+            [' ', ' '],
+            ['a &amp; b', 'a &amp; b'],
+            ['&lt;b&gt;', '&lt;b&gt;'],
+            ['1 &gt; 0', '1 &gt; 0'],
+            ['x&nbsp;y', 'x&nbsp;y'],
+            ['&#233;', chr(195) . chr(169)],
+        ];
+        $noise = ['<b>', '</b>', '<i>', '<p>', '</p>', '<span>', '<foo>', '</foo>', '<!-- c -->', '<br>', '<a href="javascript:x">', '</a>'];
+        $random = new \Random\Randomizer(new \Random\Engine\Mt19937(self::SEED + 2));
+        for ($case = 0; $case < 300; ++$case) {
+            $input = '';
+            $expected = '';
+            $count = $random->getInt(1, 10);
+            for ($i = 0; $i < $count; ++$i) {
+                if (0 === $random->getInt(0, 1)) {
+                    $text = $texts[$random->getInt(0, count($texts) - 1)];
+                    $input .= $text[0];
+                    $expected .= $text[1];
+                } else {
+                    $input .= $noise[$random->getInt(0, count($noise) - 1)];
+                }
+            }
+            self::assertSame($expected, Sanitizer::sanitize($input, Policy::empty()), 'oracle mismatch for case ' . $case);
+        }
     }
 
-    #[DataProvider('inputs')]
-    public function testOutputHasNoSurroundingWhitespace(string $input): void
+    private static function generate(\Random\Randomizer $random): string
     {
-        $output = Text::normalize($input);
-        self::assertSame(trim($output), $output);
+        $pieces = [
+            '<p>', '</p>', '<b>', '</b>', '<i>', '</i>', '<div>', '</div>', '<ul>', '<li>', '</ul>',
+            '<table>', '<tr>', '<td>', '</table>', '<script>', '</script>', '<style>', '</style>',
+            '<svg>', '</svg>', '<math>', '<mtext>', '<template>', '</template>', '<iframe>', '<noscript>',
+            '<textarea>', '</textarea>', '<pre>', '</pre>', '<a href="javascript:alert(1)">', '<a href="/ok">',
+            '</a>', '<img src=x onerror=alert(1)>', '<foo>', '</foo>', '<!--', '-->', '<?', '>', '<', '&',
+            '&amp;', '&lt;', '&#10;', 'text', ' ', chr(10), chr(0), '"', chr(39), '<form>', '</form>',
+            '<select>', '<option>', '<br>', '<hr>', '<h1>', '<button>', '<![CDATA[', ']]>', '<plaintext>',
+            '<title>', '<body onload=x>', '<html>', '</body>', '<frameset>',
+        ];
+        $count = $random->getInt(1, 12);
+        $input = '';
+        for ($i = 0; $i < $count; ++$i) {
+            $input .= $pieces[$random->getInt(0, count($pieces) - 1)];
+        }
+
+        return $input;
     }
 }
